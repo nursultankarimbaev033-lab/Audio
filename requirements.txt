@@ -1,2 +1,3 @@
 aiogram
 edge-tts
+imageio-ffmpeg
