@@ -1,0 +1,2 @@
+# bot.py faqat Python standart kutubxonasidan foydalanadi.
+# Qo`shimcha kutubxona o`rnatish shart emas.
