@@ -1,167 +1,158 @@
-import asyncio, os, re, uuid, shutil
-import edge_tts, imageio_ffmpeg
-from aiogram import Bot, Dispatcher, F, types
-from aiogram.filters import CommandStart
-from aiogram.types import FSInputFile, InlineKeyboardMarkup, InlineKeyboardButton
+"""Dasturlashni o'rgatuvchi Telegram bot. Qo'shimcha kutubxona kerak emas."""
+import html
+import json
+import os
+import time
+import urllib.request
 
-TOKEN = os.getenv("BOT_TOKEN")
-VOICE = "uz-UZ-SardorNeural"  # faqat audio yuborilmasa ishlatiladi
-FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
+# BotFather bergan tokenni qo'shtirnoq ichiga yozing
+TOKEN = os.getenv("BOT_TOKEN", "TOKENNI_SHU_YERGA_YOZING")
 
-bot = Bot(TOKEN)
-dp = Dispatcher()
-S = {}
-LOCK = asyncio.Semaphore(1)
+# Har bir dars: (mavzu, tushuntirish, kod)
+# Yangi til yoki dars qo'shish uchun shu ro'yxatni to'ldiring.
+DARSLAR = {
+    "Python": [
+        ("Ekranga chiqarish", "print() matnni ekranga chiqaradi.", 'print("Salom, dunyo!")'),
+        ("O'zgaruvchilar", "O'zgaruvchi qiymatni saqlaydi.", 'ism = "Ali"\nyosh = 15\nprint(ism, yosh)'),
+        ("Shart", "if shartni tekshiradi.", 'yosh = 18\nif yosh >= 18:\n    print("Katta")\nelse:\n    print("Kichik")'),
+        ("Sikl", "for amalni takrorlaydi.", "for i in range(1, 6):\n    print(i)"),
+        ("Funksiya", "Funksiya kodni qayta ishlatishga yordam beradi.", "def qoshish(a, b):\n    return a + b\n\nprint(qoshish(2, 3))"),
+    ],
+    "JavaScript": [
+        ("Ekranga chiqarish", "console.log() natijani konsolga chiqaradi.", 'console.log("Salom!");'),
+        ("O'zgaruvchilar", "let o'zgaradi, const o'zgarmaydi.", 'let yosh = 15;\nconst ism = "Ali";'),
+        ("Shart", "if shartni tekshiradi.", 'if (yosh >= 18) {\n  console.log("Katta");\n}'),
+        ("Sikl", "for amalni takrorlaydi.", "for (let i = 1; i <= 5; i++) {\n  console.log(i);\n}"),
+    ],
+    "HTML": [
+        ("Sahifa tuzilishi", "HTML veb sahifaning skeleti.", "<!DOCTYPE html>\n<html>\n  <body>\n    <h1>Salom</h1>\n  </body>\n</html>"),
+        ("Havola va rasm", "a havola, img rasm qo'yadi.", '<a href="https://example.com">Havola</a>\n<img src="rasm.jpg" alt="Rasm">'),
+    ],
+    "CSS": [
+        ("Rang va shrift", "CSS sahifani bezaydi.", "h1 {\n  color: blue;\n  font-size: 32px;\n}"),
+        ("Markazlash", "flex elementlarni joylashtiradi.", ".quti {\n  display: flex;\n  justify-content: center;\n}"),
+    ],
+    "Java": [
+        ("Birinchi dastur", "Dastur main metodidan boshlanadi.", 'public class Main {\n    public static void main(String[] args) {\n        System.out.println("Salom");\n    }\n}'),
+        ("O'zgaruvchilar", "Har bir o'zgaruvchining turi bor.", 'int yosh = 15;\nString ism = "Ali";'),
+    ],
+    "C++": [
+        ("Birinchi dastur", "cout ekranga chiqaradi.", '#include <iostream>\nusing namespace std;\n\nint main() {\n    cout << "Salom";\n    return 0;\n}'),
+        ("Kiritish", "cin foydalanuvchidan qiymat oladi.", "int son;\ncin >> son;\ncout << son * 2;"),
+    ],
+    "SQL": [
+        ("Ma'lumot olish", "SELECT jadvaldan ma'lumot oladi.", "SELECT ism, yosh FROM oquvchilar;"),
+        ("Filtrlash", "WHERE shart qo'yadi.", "SELECT * FROM oquvchilar\nWHERE yosh > 15;"),
+    ],
+}
 
-async def run(*cmd):
-    p = await asyncio.create_subprocess_exec(
-        *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
-    _, err = await p.communicate()
-    if p.returncode:
-        raise RuntimeError(err.decode()[-400:])
+DARSLAR['C'] = [('Birinchi dastur', 'printf() ekranga chiqaradi.', '#include <stdio.h>\n\nint main(void) {\n    printf("Salom\\n");\n    return 0;\n}'), ('Sikl', 'for amalni takrorlaydi.', 'for (int i = 0; i < 5; i++) {\n    printf("%d\\n", i);\n}')]
+DARSLAR['C#'] = [('Birinchi dastur', 'Console.WriteLine() ekranga chiqaradi.', 'using System;\n\nclass Program {\n    static void Main() {\n        Console.WriteLine("Salom");\n    }\n}'), ("O'zgaruvchilar", "Har bir o'zgaruvchining turi bor.", 'int yosh = 15;\nstring ism = "Ali";')]
+DARSLAR['PHP'] = [('Birinchi dastur', 'echo matn chiqaradi.', '<?php\necho "Salom";'), ("O'zgaruvchilar", "O'zgaruvchi $ bilan boshlanadi.", '<?php\n$ism = "Ali";\necho "Salom, $ism";')]
+DARSLAR['TypeScript'] = [('Turlar', "TypeScript JavaScriptga turlar qo'shadi.", 'let yosh: number = 15;\nlet ism: string = "Ali";'), ('Funksiya', 'Parametr va natija turi yoziladi.', 'function qoshish(a: number, b: number): number {\n  return a + b;\n}')]
+DARSLAR['Kotlin'] = [('Birinchi dastur', 'Dastur main funksiyasidan boshlanadi.', 'fun main() {\n    println("Salom")\n}'), ("O'zgaruvchilar", "val o'zgarmaydi, var o'zgaradi.", 'val ism = "Ali"\nvar yosh = 15')]
+DARSLAR['Swift'] = [('Ekranga chiqarish', 'print() matn chiqaradi.', 'print("Salom")'), ("O'zgaruvchilar", "let o'zgarmaydi, var o'zgaradi.", 'let ism = "Ali"\nvar yosh = 15')]
+DARSLAR['Dart'] = [('Birinchi dastur', 'Dart Flutter ilovalarida ishlatiladi.', "void main() {\n  print('Salom');\n}"), ("Ro'yxat", 'List bir nechta qiymat saqlaydi.', 'List<int> sonlar = [1, 2, 3];\nprint(sonlar[0]);')]
+DARSLAR['Go'] = [('Birinchi dastur', 'Dastur main funksiyasidan boshlanadi.', 'package main\n\nimport "fmt"\n\nfunc main() {\n    fmt.Println("Salom")\n}'), ('Sikl', 'Go tilida sikl faqat for.', 'for i := 0; i < 5; i++ {\n    fmt.Println(i)\n}')]
+DARSLAR['Rust'] = [('Birinchi dastur', 'println! ekranga chiqaradi.', 'fn main() {\n    println!("Salom");\n}'), ("O'zgaruvchilar", "mut yozilsa qiymat o'zgaradi.", 'let mut son = 5;\nson += 1;')]
+DARSLAR['Git'] = [('Boshlash', 'Git kod tarixini saqlaydi.', 'git init\ngit add .\ngit commit -m "Birinchi"'), ('Tarmoqlar', 'Tarmoqda alohida ishlash mumkin.', 'git switch -c yangi\ngit switch -')]
 
-async def duration(path):
-    p = await asyncio.create_subprocess_exec(
-        FFMPEG, "-i", path, stderr=asyncio.subprocess.PIPE)
-    _, err = await p.communicate()
-    h, m, s = re.search(r"Duration: (\d+):(\d+):([\d.]+)", err.decode()).groups()
-    return int(h) * 3600 + int(m) * 60 + float(s)
+DARSLAR["Python"] += [('Kiritish', "input() foydalanuvchidan matn oladi, int() songa aylantiradi.\n\n✍️ Vazifa: ikki son so'rab, yig'indisini chiqaring.", 'yosh = int(input("Yoshingiz: "))\nprint("Keyingi yil:", yosh + 1)'), ('While sikli', 'while shart rost ekan takrorlaydi.\n\n✍️ Vazifa: 10 dan 1 gacha sanang.', 'son = 1\nwhile son <= 5:\n    print(son)\n    son += 1'), ("Ro'yxat", "Ro'yxat bir nechta qiymat saqlaydi.\n\n✍️ Vazifa: 5 ta do'stingiz ismini chiqaring.", 'mevalar = ["olma", "nok"]\nmevalar.append("uzum")\nfor meva in mevalar:\n    print(meva)'), ("Lug'at", "Lug'at kalit va qiymat saqlaydi.\n\n✍️ Vazifa: o'zingiz haqingizda lug'at tuzing.", 'oyinchi = {"ism": "Ali", "ball": 0}\noyinchi["ball"] += 10\nprint(oyinchi)'), ('Tasodifiy son', "random moduli o'yinlarda juda kerak.\n\n✍️ Vazifa: o'yin kubigini yasang.", 'import random\n\nprint(random.randint(1, 6))')]
+DARSLAR["O'yin yaratish"] = [('Sonni top', "Birinchi o'yiningiz. Kodni faylga yozib ishga tushiring.\n\n✍️ Vazifa: urinishlar sonini sanang.", 'import random\n\nsir = random.randint(1, 100)\nwhile True:\n    son = int(input("Son: "))\n    if son < sir:\n        print("Kattaroq")\n    elif son > sir:\n        print("Kichikroq")\n    else:\n        print("Topdingiz!")\n        break'), ("Tosh, qaychi, qog'oz", "Kompyuterga qarshi o'yin.\n\n✍️ Vazifa: 3 raundli qiling va hisob yuriting.", 'import random\n\nyutadi = {"tosh": "qaychi", "qaychi": "qogoz", "qogoz": "tosh"}\nsiz = input("tosh, qaychi yoki qogoz: ")\nkomp = random.choice(list(yutadi))\nprint("Kompyuter:", komp)\nif siz not in yutadi:\n    print("Noto\'g\'ri so\'z")\nelif siz == komp:\n    print("Durang")\nelif yutadi[siz] == komp:\n    print("Yutdingiz!")\nelse:\n    print("Yutqazdingiz")'), ('Grafik oyna', "Avval terminalda: pip install pygame\n\n✍️ Vazifa: oyna rangini o'zgartiring.", 'import pygame\n\npygame.init()\noyna = pygame.display.set_mode((600, 400))\nsoat = pygame.time.Clock()\nishlayapti = True\nwhile ishlayapti:\n    for h in pygame.event.get():\n        if h.type == pygame.QUIT:\n            ishlayapti = False\n    oyna.fill((30, 30, 60))\n    pygame.display.flip()\n    soat.tick(60)\npygame.quit()'), ('Harakatlanuvchi qahramon', "Strelkalar bilan kvadratni boshqaring (pygame kerak).\n\n✍️ Vazifa: yuqori va pastga harakat qo'shing.", 'import pygame\n\npygame.init()\noyna = pygame.display.set_mode((600, 400))\nsoat = pygame.time.Clock()\nx = 275\nishlayapti = True\nwhile ishlayapti:\n    for h in pygame.event.get():\n        if h.type == pygame.QUIT:\n            ishlayapti = False\n    tugma = pygame.key.get_pressed()\n    if tugma[pygame.K_LEFT]:\n        x -= 5\n    if tugma[pygame.K_RIGHT]:\n        x += 5\n    x = max(0, min(550, x))\n    oyna.fill((30, 30, 60))\n    pygame.draw.rect(oyna, (255, 200, 0), (x, 300, 50, 50))\n    pygame.display.flip()\n    soat.tick(60)\npygame.quit()')]
 
-def to_sec(t):
-    s = 0
-    for x in t.split(":"):
-        s = s * 60 + int(x)
-    return s
+# Bo'lim nomi: shu bo'limdagi tillar
+BOLIMLAR = {
+    "🎮 O'yin yaratish yo'li": ["Python", "O'yin yaratish"],
+    "🌐 Veb sayt": ["HTML", "CSS", "JavaScript", "TypeScript", "PHP"],
+    "📱 Mobil ilova": ["Kotlin", "Swift", "Dart"],
+    "🤖 Bot va avtomatlashtirish": ["Python"],
+    "⚙️ Tizim va o'yinlar": ["C", "C++", "C#", "Rust"],
+    "🏢 Server dasturlari": ["Java", "Go"],
+    "🗄 Baza va vositalar": ["SQL", "Git"],
+}
 
-async def clip(video, voice, start, ln, vstart, out):
-    await run(FFMPEG, "-y", "-ss", str(start), "-i", video,
-              "-ss", str(vstart), "-i", voice,
-              "-map", "0:v:0", "-map", "1:a:0",
-              "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
-              "-pix_fmt", "yuv420p", "-c:a", "aac", "-af", "apad",
-              "-t", str(ln), "-movflags", "+faststart", out)
 
-KB = InlineKeyboardMarkup(inline_keyboard=[
-    [InlineKeyboardButton(text="a) Vaqt oralig'i", callback_data="a")],
-    [InlineKeyboardButton(text="b) Ovoz tugaguncha", callback_data="b")],
-    [InlineKeyboardButton(text="c) Bo'laklarga bo'lish", callback_data="c")],
-])
+def api(usul, **malumot):
+    sorov = urllib.request.Request(
+        f"https://api.telegram.org/bot{TOKEN}/{usul}",
+        data=json.dumps(malumot).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(sorov, timeout=60) as javob:
+        return json.load(javob)["result"]
 
-def has_voice(st):
-    return "audio" in st or "text" in st
 
-async def process(m, st, mode, a=0, b=0):
-    async with LOCK:
-        job = f"job_{uuid.uuid4().hex}"
-        os.makedirs(job)
+def bolimlar_menyusi():
+    return {"inline_keyboard": [[{"text": nom, "callback_data": f"b|{i}"}]
+                                for i, nom in enumerate(BOLIMLAR)]}
+
+
+def tillar_menyusi(i):
+    qatorlar = [[{"text": til, "callback_data": f"t|{til}"}]
+                for til in list(BOLIMLAR.values())[i]]
+    qatorlar.append([{"text": "⬅️ Bo'limlar", "callback_data": "menu"}])
+    return {"inline_keyboard": qatorlar}
+
+
+def darslar_menyusi(til):
+    qatorlar = [[{"text": f"{i + 1}. {d[0]}", "callback_data": f"d|{til}|{i}"}]
+                for i, d in enumerate(DARSLAR[til])]
+    qatorlar.append([{"text": "⬅️ Bo'limlar", "callback_data": "menu"}])
+    return {"inline_keyboard": qatorlar}
+
+
+def dars_sahifasi(til, i):
+    mavzu, izoh, kod = DARSLAR[til][i]
+    matn = (f"<b>{html.escape(til)}: {html.escape(mavzu)}</b>\n\n"
+            f"{html.escape(izoh)}\n\n<pre>{html.escape(kod)}</pre>")
+    tugmalar = []
+    if i + 1 < len(DARSLAR[til]):
+        tugmalar.append([{"text": "Keyingi dars ➡️", "callback_data": f"d|{til}|{i + 1}"}])
+    tugmalar.append([{"text": "📚 Darslar", "callback_data": f"t|{til}"}])
+    return matn, {"inline_keyboard": tugmalar}
+
+
+def qayta_ishlash(yangilik):
+    if "message" in yangilik:
+        xabar = yangilik["message"]
+        buyruq = xabar.get("text", "").split(" ")[0].split("@")[0]
+        if buyruq in ("/start", "/darslar"):
+            api("sendMessage", chat_id=xabar["chat"]["id"],
+                text="Salom! Bo'lim tanlang:", reply_markup=bolimlar_menyusi())
+    elif "callback_query" in yangilik:
+        bosildi = yangilik["callback_query"]
+        api("answerCallbackQuery", callback_query_id=bosildi["id"])
+        qismlar = bosildi["data"].split("|")
+        qoshimcha = {}
+        if qismlar[0] == "b":
+            matn, menyu = "Tilni tanlang:", tillar_menyusi(int(qismlar[1]))
+        elif qismlar[0] == "t":
+            matn, menyu = f"{qismlar[1]} darslari:", darslar_menyusi(qismlar[1])
+        elif qismlar[0] == "d":
+            matn, menyu = dars_sahifasi(qismlar[1], int(qismlar[2]))
+            qoshimcha["parse_mode"] = "HTML"
+        else:
+            matn, menyu = "Bo'lim tanlang:", bolimlar_menyusi()
+        api("editMessageText", chat_id=bosildi["message"]["chat"]["id"],
+            message_id=bosildi["message"]["message_id"],
+            text=matn, reply_markup=menyu, **qoshimcha)
+
+
+def main():
+    print("Bot ishga tushdi. To'xtatish: Ctrl+C")
+    keyingi = 0
+    while True:
         try:
-            await m.answer("⏳ Tayyorlanmoqda...")
-            if "audio" in st:
-                voice = st["audio"]
-            else:
-                voice = f"{job}/v.mp3"
-                await edge_tts.Communicate(st["text"], VOICE).save(voice)
-            vdur = await duration(voice)
-            total = await duration(st["video"])
-            if mode == "a":
-                if a >= total or b <= a:
-                    return await m.answer("❌ Vaqt noto'g'ri. Video uzunligi: %d soniya." % total)
-                jobs = [(a, min(b, total) - a, 0)]
-            elif mode == "b":
-                jobs = [(0, min(vdur, total), 0)]
-            else:
-                n = min(int(total // a) + (1 if total % a else 0), 10)
-                jobs = [(i * a, min(a, total - i * a), i * a) for i in range(n)]
-            for i, (start, ln, vs) in enumerate(jobs, 1):
-                out = f"{job}/out{i}.mp4"
-                await clip(st["video"], voice, start, ln, vs, out)
-                await m.answer_video(FSInputFile(out), caption=f"✅ {i}/{len(jobs)}")
-        except Exception as e:
-            await m.answer(f"❌ Xato: {e}")
-        finally:
-            shutil.rmtree(job, ignore_errors=True)
+            for yangilik in api("getUpdates", offset=keyingi, timeout=30):
+                keyingi = yangilik["update_id"] + 1
+                try:
+                    qayta_ishlash(yangilik)
+                except Exception as xato:
+                    print("Xabarda xato:", xato)
+        except Exception as xato:
+            print("Ulanishda xato:", xato)
+            time.sleep(5)
 
-async def ask_next(m, st):
-    if "video" not in st:
-        await m.answer("Endi videoni yuboring.")
-    elif not has_voice(st):
-        await m.answer("Endi ovozni (audio yoki ovozli xabar) yuboring.")
-    else:
-        await m.answer("Videoni qanday kesay?", reply_markup=KB)
 
-@dp.message(CommandStart())
-async def start(m: types.Message):
-    S.pop(m.from_user.id, None)
-    await m.answer("🎬 Video va ovoz (audio) yuboring. Tartibi farqi yo'q.")
-
-@dp.message(F.video | F.audio | F.voice | F.document)
-async def got_media(m: types.Message):
-    f, kind = None, None
-    if m.video:
-        f, kind = m.video, "video"
-    elif m.audio:
-        f, kind = m.audio, "audio"
-    elif m.voice:
-        f, kind = m.voice, "audio"
-    elif m.document:
-        mt = m.document.mime_type or ""
-        if mt.startswith("video"):
-            f, kind = m.document, "video"
-        elif mt.startswith("audio"):
-            f, kind = m.document, "audio"
-    if not f:
-        return await m.answer("Video yoki audio yuboring.")
-    if f.file_size and f.file_size > 20 * 1024 * 1024:
-        return await m.answer("❌ Fayl 20 MB dan katta.")
-    st = S.setdefault(m.from_user.id, {})
-    old = st.get(kind)
-    if old and os.path.exists(old):
-        os.remove(old)
-    path = f"{uuid.uuid4().hex}.{'mp4' if kind == 'video' else 'aud'}"
-    await bot.download(f, destination=path)
-    st[kind] = path
-    st.pop("text", None) if kind == "audio" else None
-    await m.answer("✅ Video olindi." if kind == "video" else "✅ Ovoz olindi.")
-    await ask_next(m, st)
-
-@dp.message(F.text)
-async def got_text(m: types.Message):
-    st = S.get(m.from_user.id)
-    if not st:
-        return await m.answer("Avval video va ovoz yuboring.")
-    wait = st.get("wait")
-    if wait == "a":
-        r = re.match(r"\s*([\d:]+)\s*-\s*([\d:]+)\s*$", m.text)
-        if not r:
-            return await m.answer("Shunday yozing: 00:30-02:15")
-        st["wait"] = None
-        return await process(m, st, "a", to_sec(r.group(1)), to_sec(r.group(2)))
-    if wait == "c":
-        if not m.text.strip().isdigit() or int(m.text) < 5:
-            return await m.answer("Soniya kiriting (kamida 5), masalan: 60")
-        st["wait"] = None
-        return await process(m, st, "c", int(m.text))
-    if "audio" in st:
-        return await m.answer("Ovoz allaqachon bor. Tugmalardan birini tanlang yoki /start bosing.")
-    st["text"] = m.text
-    await ask_next(m, st)
-
-@dp.callback_query()
-async def choose(c: types.CallbackQuery):
-    st = S.get(c.from_user.id)
-    await c.answer()
-    if not st or "video" not in st or not has_voice(st):
-        return await c.message.answer("Avval video va ovoz yuboring.")
-    if c.data == "a":
-        st["wait"] = "a"
-        await c.message.answer("Vaqtni yozing: 00:30-02:15")
-    elif c.data == "b":
-        await process(c.message, st, "b")
-    else:
-        st["wait"] = "c"
-        await c.message.answer("Har bir bo'lak necha soniya bo'lsin? Masalan: 60")
-
-async def main():
-    await dp.start_polling(bot)
-
-asyncio.run(main())
+if __name__ == "__main__":
+    main()
